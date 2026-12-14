@@ -6,6 +6,7 @@
 # See LICENSES/Apache-2.0.txt and THIRD_PARTY_NOTICES.md.
 
 import os
+import shutil
 import numpy as np
 import open3d as o3d
 
@@ -102,6 +103,15 @@ def get_features(params: dict, pdb: str, pid: str, source: bool = True, flip_des
 
     return all_feats
 
+def _default_dssp_bin() -> str:
+    override = os.environ.get("DSSP_BIN")
+    if override:
+        return override
+    legacy = "/work/lpdi/bin/sequence/dssp"
+    if os.path.exists(legacy):
+        return legacy
+    return shutil.which("mkdssp") or shutil.which("dssp") or legacy
+
 def surf2atom(
     point_coords: np.ndarray,
     pdb_path: str,
@@ -109,7 +119,7 @@ def surf2atom(
     distance_cutoff: float = 5.0, 
     rsa_cutoff: float = 0.1, 
     exclude_backbone: bool = True,
-    dssp_bin_path: str = "/work/lpdi/bin/sequence/dssp"
+    dssp_bin_path: str = _default_dssp_bin()
     ) -> tuple:
     '''
     This function takes the pdb file and the surface point coordinates and returns the closest surface-exposed atoms.

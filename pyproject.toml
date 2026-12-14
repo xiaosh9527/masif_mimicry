@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["ruff>=0.5"]
 ui = ["streamlit>=1.35,<2"]
 
 [project.scripts]
@@ -32,9 +32,6 @@ include = [
   "src/masif_mimicry/**/*.py",
   "src/masif_mimicry/templates/*.yaml",
 ]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100

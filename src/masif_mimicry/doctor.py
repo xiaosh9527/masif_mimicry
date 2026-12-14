@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import JobConfig
+from .config import JobConfig, WorkflowMode
 
 
 @dataclass(frozen=True)
@@ -44,12 +44,51 @@ def run_checks(job: JobConfig | None = None) -> list[Check]:
     ]
     if job is None:
         return checks
-    checks.append(_path_check("Target structure", job.target.structure, "input PDB"))
+    cross_database = job.mode is WorkflowMode.cross_database
+    if not cross_database:
+        assert job.target is not None
+        checks.append(_path_check("Target structure", job.target.structure, "input PDB"))
     if job.database.protein_list is not None:
         checks.append(
             _path_check(
-                "Database protein list", job.database.protein_list, "seed manifest"
+                "Interface protein list" if cross_database else "Database protein list",
+                job.database.protein_list,
+                "interface manifest" if cross_database else "seed manifest",
             )
+        )
+    if cross_database:
+        assert job.query_database is not None
+        if job.query_database.protein_list is not None:
+            checks.append(
+                _path_check(
+                    "Query protein list",
+                    job.query_database.protein_list,
+                    "query manifest",
+                )
+            )
+        database_root = job.database.root or (job.runtime.suite_root / "masif")
+        query_root = job.query_database.root or (job.runtime.suite_root / "masif")
+        checks.extend(
+            [
+                _path_check(
+                    "Interface MaSIF database",
+                    database_root / "data" / job.database.name,
+                    "preprocessed database",
+                ),
+                _path_check(
+                    "Query MaSIF database",
+                    query_root / "data" / job.query_database.name,
+                    "preprocessed database",
+                ),
+                _path_check(
+                    "Cross-database search script",
+                    job.runtime.suite_root
+                    / "masif_mimicry"
+                    / "source"
+                    / "masif_mimicry_cross_search.py",
+                    "workflow script",
+                ),
+            ]
         )
     checks.append(_path_check("Suite root", job.runtime.suite_root, "suite directory"))
     for bind_root in job.runtime.binds:

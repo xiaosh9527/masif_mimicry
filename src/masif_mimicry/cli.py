@@ -9,13 +9,20 @@ from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
+import yaml
 from pydantic import ValidationError
 
 from . import __version__
 from .checkpoint import inspect_checkpoint
-from .config import load_job
+from .config import WorkflowMode, load_job
 from .doctor import all_ok, run_checks
-from .pipeline import build_commands, database_proteins, execute, prepare_run
+from .pipeline import (
+    build_commands,
+    database_proteins,
+    execute,
+    prepare_run,
+    query_database_proteins,
+)
 from .results import build_report
 
 app = typer.Typer(
@@ -45,6 +52,13 @@ def main(version: Annotated[bool, typer.Option("--version", help="Show the versi
 def init_project(
     directory: Annotated[Path, typer.Argument(help="Directory for the new experiment.")],
     force: Annotated[bool, typer.Option(help="Replace an existing example job file.")] = False,
+    cross_database: Annotated[
+        bool,
+        typer.Option(
+            "--cross-database",
+            help="Create a job that screens one prepared database against another.",
+        ),
+    ] = False,
 ):
     directory = directory.expanduser().resolve()
     target = directory / "job.yaml"
@@ -53,10 +67,20 @@ def init_project(
         raise typer.Exit(2)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "inputs").mkdir(exist_ok=True)
-    example = Path(__file__).parent / "templates" / "job.yaml"
+    template = "job.cross-database.yaml" if cross_database else "job.yaml"
+    example = Path(__file__).parent / "templates" / template
     shutil.copyfile(example, target)
     typer.echo(f"Created {target}")
-    typer.echo("Put the target PDB in inputs/, edit job.yaml, then run: masif-mimicry validate job.yaml")
+    if cross_database:
+        typer.echo(
+            "Edit the query and interface database paths in job.yaml, then run: "
+            "masif-mimicry validate job.yaml"
+        )
+    else:
+        typer.echo(
+            "Put the target PDB in inputs/, edit job.yaml, then run: "
+            "masif-mimicry validate job.yaml"
+        )
 
 
 @app.command()
@@ -64,12 +88,19 @@ def validate(job_file: Annotated[Path, typer.Argument(exists=True, dir_okay=Fals
     job = _load(job_file)
     try:
         proteins = database_proteins(job)
+        query_proteins = query_database_proteins(job)
     except ValueError as exc:
         typer.secho(f"Configuration error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(2) from exc
     typer.secho(f"Valid job: {job.name}", fg=typer.colors.GREEN)
-    typer.echo(f"Target: {job.target.processed_id}")
-    typer.echo(f"Database proteins: {len(proteins)}")
+    typer.echo(f"Mode: {job.mode.value}")
+    if job.mode is WorkflowMode.cross_database:
+        typer.echo(f"Query database proteins: {len(query_proteins)}")
+        typer.echo(f"Interface database proteins: {len(proteins)}")
+    else:
+        assert job.target is not None
+        typer.echo(f"Target: {job.target.processed_id}")
+        typer.echo(f"Database proteins: {len(proteins)}")
     typer.echo(f"Backend: {job.runtime.backend}")
 
 
@@ -167,12 +198,23 @@ def results(
 def status(run_dir: Annotated[Path, typer.Argument(exists=True, file_okay=False)]):
     """Show the files and current stage of a prepared run."""
     run_dir = run_dir.expanduser().resolve()
-    stages = [
-        ("Prepared", run_dir / "run.yaml"),
-        ("Target preprocessed", run_dir / "data" / "target" / "targets"),
-        ("Search results", run_dir / "results"),
-        ("Postprocessed", run_dir / "postprocess" / "postprocessed_scores.csv"),
-    ]
+    mode = "target"
+    run_config_path = run_dir / "run.yaml"
+    if run_config_path.exists():
+        config = yaml.safe_load(run_config_path.read_text(encoding="utf-8"))
+        mode = config.get("mode", "target") if isinstance(config, dict) else "target"
+    if mode == "cross_database":
+        stages = [
+            ("Prepared", run_config_path),
+            ("Search results", run_dir / "results"),
+        ]
+    else:
+        stages = [
+            ("Prepared", run_config_path),
+            ("Target preprocessed", run_dir / "data" / "target" / "targets"),
+            ("Search results", run_dir / "results"),
+            ("Postprocessed", run_dir / "postprocess" / "postprocessed_scores.csv"),
+        ]
     for label, path in stages:
         complete = path.exists() and (not path.is_dir() or any(path.iterdir()))
         typer.secho("✓" if complete else "○", fg=typer.colors.GREEN if complete else None, nl=False)
@@ -182,6 +224,14 @@ def status(run_dir: Annotated[Path, typer.Argument(exists=True, file_okay=False)
         total_shards = len(list(shard_dir.glob("*.txt")))
         complete_shards = len(list((run_dir / "state" / "shards").glob("*.complete")))
         typer.echo(f"Array shards: {complete_shards}/{total_shards} complete")
+    query_manifest = run_dir / "inputs" / "query-proteins.txt"
+    if query_manifest.is_file():
+        query_count = sum(
+            1
+            for line in query_manifest.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        )
+        typer.echo(f"Query proteins: {query_count}")
     provenance_path = run_dir / "provenance.json"
     if provenance_path.exists():
         provenance = json.loads(provenance_path.read_text(encoding="utf-8"))

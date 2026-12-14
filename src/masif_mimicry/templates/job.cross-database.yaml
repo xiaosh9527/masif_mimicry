@@ -1,0 +1,39 @@
+name: legionella-vs-human-ppi
+
+# Cross-database screening: every query surface is compared with every
+# interface-database interface. Both databases must already be preprocessed.
+mode: cross_database
+
+query_database:
+  name: legionella
+  root: /workspace/masif_seed_search
+  protein_list: /workspace/masif_seed_search/data/legionella/lists/all_af2_pdb.txt
+  # For a two-chain query identifier, select which chain is screened.
+  ppi_id: p1
+
+database:
+  name: masif_protvar
+  root: /workspace/masif
+  protein_list: /workspace/masif/data/masif_protvar/lists/processed-proteins.txt
+
+search:
+  preset: balanced
+  downsample: 5
+  interface_cutoff: 0.0
+  descriptor_distance_cutoff: 1.2
+  mimicry_score_cutoff: 0.4
+  # Restrict interface-database patches to known interface vertices.
+  interface_only: true
+  count_clashes: false
+
+# Cross-database searches stop at the MaSIF alignment stage. Template-guided
+# co-folding is performed separately on selected hits.
+postprocessing:
+  enabled: false
+
+runtime:
+  backend: local
+  suite_root: /workspace
+  binds: []
+
+output_root: runs

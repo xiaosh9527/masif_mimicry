@@ -14,6 +14,11 @@ class SearchPreset(str, Enum):
     sensitive = "sensitive"
 
 
+class WorkflowMode(str, Enum):
+    target = "target"
+    cross_database = "cross_database"
+
+
 PRESETS: dict[SearchPreset, dict[str, float | int]] = {
     SearchPreset.fast: {
         "downsample": 5,
@@ -71,6 +76,11 @@ class Database(BaseModel):
         if bool(self.proteins) == bool(self.protein_list):
             raise ValueError("set exactly one of database.proteins or database.protein_list")
         return self
+
+
+class QueryDatabase(Database):
+    name: str
+    ppi_id: Literal["p1", "p2"] = "p1"
 
 
 class Search(BaseModel):
@@ -150,12 +160,35 @@ class Runtime(BaseModel):
 
 class JobConfig(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-    target: Target
+    mode: WorkflowMode = WorkflowMode.target
+    target: Target | None = None
+    query_database: QueryDatabase | None = None
     database: Database
     search: Search = Field(default_factory=Search)
     postprocessing: Postprocessing = Field(default_factory=Postprocessing)
     runtime: Runtime
     output_root: Path = Path("runs")
+
+    @model_validator(mode="after")
+    def validate_workflow_mode(self) -> JobConfig:
+        if self.mode is WorkflowMode.cross_database:
+            if self.query_database is None:
+                raise ValueError("query_database is required when mode is cross_database")
+            if self.target is not None:
+                raise ValueError("target must be omitted when mode is cross_database")
+            if self.postprocessing.enabled:
+                raise ValueError(
+                    "postprocessing must be disabled for cross_database searches; "
+                    "postprocess selected hits after the search completes"
+                )
+        else:
+            if self.target is None:
+                raise ValueError("target is required when mode is target")
+            if self.query_database is not None:
+                raise ValueError(
+                    "query_database requires mode: cross_database"
+                )
+        return self
 
     @model_validator(mode="after")
     def validate_container_paths(self) -> JobConfig:
@@ -170,13 +203,19 @@ class JobConfig(BaseModel):
         resolved_suite = self.runtime.suite_root.resolve()
         bind_roots = [path.resolve() for path in self.runtime.binds]
         paths = {
-            "target.structure": self.target.structure,
             "output_root": self.output_root,
         }
+        if self.target is not None:
+            paths["target.structure"] = self.target.structure
         if self.database.root is not None:
             paths["database.root"] = self.database.root
         if self.database.protein_list is not None:
             paths["database.protein_list"] = self.database.protein_list
+        if self.query_database is not None:
+            if self.query_database.root is not None:
+                paths["query_database.root"] = self.query_database.root
+            if self.query_database.protein_list is not None:
+                paths["query_database.protein_list"] = self.query_database.protein_list
         for label, path in paths.items():
             if not path.is_absolute():
                 continue
@@ -199,15 +238,22 @@ class JobConfig(BaseModel):
         data = self.model_dump()
         for section, key in (
             ("target", "structure"),
+            ("query_database", "root"),
+            ("query_database", "protein_list"),
             ("database", "root"),
             ("database", "protein_list"),
             ("runtime", "suite_root"),
             ("runtime", "image"),
         ):
-            value = data[section].get(key)
+            section_data = data.get(section)
+            if section_data is None:
+                continue
+            value = section_data.get(key)
             if value is not None:
                 path = Path(value).expanduser()
-                data[section][key] = path if path.is_absolute() else (base_dir / path).resolve()
+                data[section][key] = (
+                    path if path.is_absolute() else (base_dir / path).resolve()
+                )
         output = Path(data["output_root"]).expanduser()
         data["output_root"] = output if output.is_absolute() else (base_dir / output).resolve()
         data["runtime"]["binds"] = [

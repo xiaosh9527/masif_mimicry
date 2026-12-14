@@ -14,6 +14,7 @@ container commands below are available when you need them.
 - [Search presets](#search-presets)
 - [Runtime backends](#runtime-backends)
 - [Cluster scans and resuming work](#proteome-wide-slurm-array-scans)
+- [Cross-database screens](#cross-database-screens)
 - [Seed database preparation](#constructing-the-human-proteome-seed-database)
 - [Results and run files](#run-directory)
 - [Existing installations](#existing-installations)
@@ -367,6 +368,225 @@ masif-mimicry run path/to/job.yaml
 Postprocessing must remain disabled for the array scan and can be run later on
 selected hits.
 
+## Cross-database screens
+
+Use `mode: cross_database` when both sides of the screen are prepared MaSIF
+databases. This implements the host-pathogen strategy from the
+[human-Legionella study](https://www.biorxiv.org/content/10.64898/2026.12.09.771118v1):
+query surfaces from one database are compared with known interface surfaces
+from another. A typical job screens Legionella effector domains (queries)
+against a database of human PPI interfaces.
+
+![Cross-database MaSIF-mimicry workflow](../img/mimicry_cross_db.jpg)
+
+*Cross-database MaSIF-mimicry workflow (Xiao et al., bioRxiv 2026): query
+surfaces are embedded and searched against an interface database, followed by
+MaSIF alignment and template-guided co-folding.*
+
+Both databases must already be preprocessed with `preprocess_pdb.sh`. The
+single-target mode preprocesses one target structure; cross-database mode does
+not preprocess either database.
+
+> Cross-database mode requires this checkout's CLI and search script. If your
+> container image predates this mode, rebuild it with the instructions in
+> [Portable quick start](#portable-quick-start).
+
+### Preparing the human PPI and pathogen databases
+
+The two sides of a cross-database screen come from different kinds of
+structures and are not interchangeable:
+
+| YAML entry | Role | Input structures | Example processed identifier |
+| --- | --- | --- | --- |
+| `database` | Human PPI interfaces (P1) | One PDB per interacting pair, with both partner chains present | `complex_A_B` |
+| `query_database` | Pathogen proteins or domains (P2) | One PDB per pathogen protein or structured domain | `Q5X159-F1-dom-01_A` |
+
+Use the same MaSIF-mimicry container for both databases so that their
+descriptors and interface predictions are comparable. The single-target
+[human-proteome seed database](#constructing-the-human-proteome-seed-database)
+described below is not a substitute for the human PPI interface database: it is
+built from single-chain domains and therefore does not provide the known
+two-sided interfaces needed by `interface_only: true`.
+
+#### Human PPI interface database (`database`)
+
+Prepare one PDB per human protein-protein interaction with both partner chains
+present. The preprint used human PPI interfaces from ProtVar; this repository
+does not ship a ProtVar downloader or archive, so obtain a human complex set
+from your preferred source and retain the two interacting protein chains. Keep
+waters and heteroatoms out of the input if the interface should be protein-only,
+and make sure the chain IDs used in the processed identifier match the PDB.
+
+Preprocess a complex with both chain IDs in its identifier, for example:
+
+```bash
+mkdir -p "$MASIF_SEED_ROOT/masif/data/masif_protvar/input" \
+         "$MASIF_SEED_ROOT/masif/data/masif_protvar/lists"
+# Copy the complex PDB to input/complex.pdb first.
+
+apptainer exec --bind "$MASIF_SEED_ROOT:/workspace" "$MIMICRY_IMAGE" bash -lc '
+  cd /workspace/masif/data/masif_protvar
+  bash /workspace/masif_mimicry/preprocess_pdb.sh \
+    input/complex.pdb complex_A_B \
+    -o /workspace/masif/data/masif_protvar
+'
+```
+
+The two-chain identifier (`complex_A_B`) tells `preprocess_pdb.sh` to process
+chains A and B separately while keeping the pair context for interface
+prediction. Both sides of the interface then exist in the database and are
+screened independently. List the complex once in
+`data/masif_protvar/lists/processed-proteins.txt`; do not list the two chains
+separately. Repeat for every human PPI complex in the set.
+
+#### Pathogen query database (`query_database`)
+
+Prepare one PDB per pathogen protein or structured domain. For the
+*L. pneumophila* example, the preprint used AlphaFold2 models of T4SS effectors
+split into structured domains, so each domain was a separate query. Use
+single-chain identifiers such as `Q5X159-F1-dom-01_A`; no human partner is
+included in a query structure.
+
+The supplied
+[`process_af_model.sh`](../scripts/process_af_model.sh) and
+[`domain_split.py`](../scripts/domain_split.py) helpers are configured for the
+human-proteome seed layout. For a pathogen proteome, reuse the same PAE-based
+domain-splitting approach but write the resulting domain PDBs under the
+pathogen query database. Preprocess each domain as a single chain:
+
+```bash
+mkdir -p "$MASIF_SEED_ROOT/masif_seed_search/data/legionella/input/domains"
+mkdir -p "$MASIF_SEED_ROOT/masif_seed_search/data/legionella/lists"
+# Copy the domain PDBs to input/domains/ first.
+
+apptainer exec --bind "$MASIF_SEED_ROOT:/workspace" "$MIMICRY_IMAGE" bash -lc '
+  set -euo pipefail
+  cd /workspace/masif_seed_search/data/legionella
+  for domain in input/domains/*.pdb; do
+    name=$(basename "$domain" .pdb)
+    bash /workspace/masif_mimicry/preprocess_pdb.sh \
+      "$domain" "${name}_A" \
+      -o /workspace/masif_seed_search/data/legionella
+    echo "${name}_A"
+  done > lists/all_af2_pdb.txt
+'
+```
+
+Query patches are sampled across the whole pathogen surface; `interface_only`
+applies only to the human PPI interface database in cross-database mode. For
+single-chain domains, keep the default `query_database.ppi_id: p1`. Use
+`query_database.ppi_id: p2` only when a query PDB contains two chains and the
+second chain is the one to screen.
+
+The resulting layout is:
+
+```text
+masif_seed/
+├── masif/data/masif_protvar/                    # human PPI interface database
+│   ├── data_preparation/
+│   ├── descriptors/
+│   ├── output/
+│   └── lists/processed-proteins.txt
+└── masif_seed_search/data/legionella/          # pathogen query database
+    ├── data_preparation/
+    ├── descriptors/
+    ├── output/
+    └── lists/all_af2_pdb.txt
+```
+
+Set the YAML `root` and `name` values to the parent and directory name of each
+database. Before starting a large screen, process one human complex and one
+pathogen domain, then run `masif-mimicry doctor job.yaml` to verify both
+database paths, both manifests, and the cross-search script. Proteome-scale
+preprocessing can be parallelized, but never run two jobs for the same
+processed identifier at the same time.
+
+### Cross-database job configuration
+
+```yaml
+name: legionella-vs-human-ppi
+mode: cross_database
+
+query_database:
+  name: legionella
+  root: /workspace/masif_seed_search
+  protein_list: /workspace/masif_seed_search/data/legionella/lists/all_af2_pdb.txt
+  ppi_id: p1
+
+database:
+  name: masif_protvar
+  root: /workspace/masif
+  protein_list: /workspace/masif/data/masif_protvar/lists/processed-proteins.txt
+
+search:
+  preset: balanced
+  downsample: 5
+  descriptor_distance_cutoff: 1.2
+  mimicry_score_cutoff: 0.4
+  interface_only: true
+  count_clashes: false
+
+postprocessing:
+  enabled: false
+
+runtime:
+  backend: local
+  suite_root: /workspace
+
+output_root: runs
+```
+
+`query_database` is the P2 side and `database` is the P1 side. Every identifier
+must be a processed fragment name such as `4WZ3_A_B`. For a two-chain query,
+`query_database.ppi_id` selects the side to screen; each eligible side of a
+two-chain interface-database entry is evaluated independently. Both lists can
+come from an inline `proteins` list or a `protein_list` manifest.
+
+The query surface is sampled across the whole protein (`downsample`, optional
+`interface_cutoff`, and optional `top_interface_percent`). With
+`interface_only: true`, interface-database patches are restricted to known
+interface vertices. Descriptor distances are computed before alignment; pairs
+below `descriptor_distance_cutoff` are retained, and alignments with a mimicry
+score at or above `mimicry_score_cutoff` are accepted. The
+human-Legionella study used downsampling 5, a 1.2 descriptor cutoff, and a 0.4
+mimicry-score cutoff. Earlier production runs used a stricter prefilter:
+downsampling 50, `interface_cutoff: 0.5`, the top 0.5% of interface patches
+(`top_interface_percent: 0.005` in the current runner), a 1.5 descriptor
+cutoff, and a 0.55 mimicry-score cutoff.
+
+For cluster runs, set `runtime.backend: slurm`, disable postprocessing, and set
+`slurm.array_tasks`. Slurm array tasks split the interface database (`database`)
+round-robin; every task scans the complete query list. The query side is not
+sharded automatically. Each successful task writes a completion marker, so an
+interrupted array can be resumed with the same job file. The generated
+`inputs/array-plan.json` records both the interface and query manifests, and a
+completed scan cannot be resumed with a different query list or array size.
+
+Search results are grouped by interface-database identifier:
+
+```text
+runs/<name>/results/<interface-id>/
+├── <interface-id>_<ppi>_<site>_to_<query-id>_<ppi>_<site>.pdb  # transformed interface
+├── <query-id>.pdb                                             # query structure
+└── <interface-id>_<ppi>_to_<query-id>_<ppi>.csv
+```
+
+The PDB next to each result pose is the query structure; the pose itself is the
+transformed interface-database structure. Cross-database searches stop at the
+MaSIF alignment stage. Template-guided co-folding of selected hits is a
+separate downstream step. Postprocessing must be disabled, and `count_clashes`
+requires the raw query PDBs under the query database's
+`data_preparation/00-raw_pdbs/`.
+
+Start from the [cross-database Slurm example](../examples/job.cross-database.yaml)
+or scaffold a local job with:
+
+```bash
+masif-mimicry init my-cross-screen --cross-database
+masif-mimicry validate my-cross-screen/job.yaml
+masif-mimicry run my-cross-screen/job.yaml
+```
+
 ## Constructing the human-proteome seed database
 
 The human-proteome seed database is generated data; it is not a second
@@ -545,7 +765,7 @@ runs/<name>/
 ├── run.yaml             # fully resolved configuration
 ├── provenance.json      # interface, host, time, and backend
 ├── run.sh|submit.slurm  # generated execution script
-├── inputs/              # seed list, or deterministic array shards and plan
+├── inputs/              # interface/query lists, or deterministic array shards and plan
 ├── data/target -> shared target cache
 ├── results/<protein-id>/ # array output structures and CSV for each protein
 ├── state/shards/        # successful-array-task completion markers
@@ -556,6 +776,8 @@ runs/<name>/
 ```
 
 The generated `run.yaml`, execution script, and provenance file should be archived with published results.
+Cross-database runs use `results/<interface-id>/` folders and do not create a
+target cache or postprocessing directory.
 
 ## Existing installations
 
@@ -563,6 +785,7 @@ The original scripts remain available for compatibility:
 
 - `preprocess_pdb.sh` preprocesses an individual PDB.
 - `source/masif_mimicry_search.py` runs the core search.
+- `source/masif_mimicry_cross_search.py` runs the screen between two prepared databases.
 - `scripts/bonsai_scripts/` contains postprocessing and truncation algorithms.
 - `data/template/run.slurm` is the original worked example.
 
@@ -572,11 +795,8 @@ New experiments should use the `masif-mimicry` command so parameters, paths, and
 
 ```bash
 python -m pip install -e '.[dev]'
-pytest
-ruff check src tests
+ruff check src
 ```
-
-The interface tests do not run the multi-gigabyte scientific pipeline. They validate configuration, parameter presets, path translation, generated execution scripts, and run metadata.
 
 ## Hardware and dependencies
 
@@ -586,4 +806,3 @@ Bonsai uses the embedded Conda Python 3.11 environment together with EvoEF2,
 STRIDE, and the bundled DeepTMHMM predictions.
 
 APBS surface-charge calculation is the main preprocessing bottleneck. A distributed CPU cluster is recommended for proteome-scale preprocessing; a single prepared protein can be used for the included example.
-

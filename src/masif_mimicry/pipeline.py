@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__
 from .backends.render import command_path, render_execution_script
-from .config import JobConfig, dump_job
+from .config import JobConfig, WorkflowMode, dump_job
 
 
 def _q(value: object) -> str:
@@ -38,28 +38,44 @@ def _python_runtimes() -> tuple[str, str]:
     )
 
 
-def database_proteins(job: JobConfig) -> list[str]:
-    """Return the deterministic seed list from inline config or a manifest file."""
-    if job.database.proteins:
-        proteins = list(job.database.proteins)
+def _protein_source(
+    proteins: list[str] | None, protein_list: Path | None, label: str
+) -> list[str]:
+    if proteins:
+        values = list(proteins)
     else:
-        assert job.database.protein_list is not None
+        assert protein_list is not None
         try:
-            lines = job.database.protein_list.read_text(encoding="utf-8").splitlines()
+            lines = protein_list.read_text(encoding="utf-8").splitlines()
         except OSError as exc:
-            raise ValueError(
-                f"cannot read database.protein_list: {job.database.protein_list}"
-            ) from exc
-        proteins = [
+            raise ValueError(f"cannot read {label}.protein_list: {protein_list}") from exc
+        values = [
             line.strip()
             for line in lines
             if line.strip() and not line.lstrip().startswith("#")
         ]
-    if not proteins:
-        raise ValueError("database protein source contains no identifiers")
-    if len(set(proteins)) != len(proteins):
-        raise ValueError("database protein source contains duplicate identifiers")
-    return proteins
+    if not values:
+        raise ValueError(f"{label} protein source contains no identifiers")
+    if len(set(values)) != len(values):
+        raise ValueError(f"{label} protein source contains duplicate identifiers")
+    return values
+
+
+def database_proteins(job: JobConfig) -> list[str]:
+    """Return the deterministic interface-database list from config or a manifest."""
+    return _protein_source(job.database.proteins, job.database.protein_list, "database")
+
+
+def query_database_proteins(job: JobConfig) -> list[str]:
+    """Return the query-database list for a cross-database screen."""
+    if job.mode is not WorkflowMode.cross_database:
+        return []
+    assert job.query_database is not None
+    return _protein_source(
+        job.query_database.proteins,
+        job.query_database.protein_list,
+        "query_database",
+    )
 
 
 def _replace_shell_tokens(command: str) -> str:
@@ -68,6 +84,7 @@ def _replace_shell_tokens(command: str) -> str:
 
 def build_commands(job: JobConfig) -> list[str]:
     proteins = database_proteins(job)
+    cross_database = job.mode is WorkflowMode.cross_database
     array_tasks = job.runtime.slurm.array_tasks if job.runtime.backend == "slurm" else None
     array_scan = array_tasks is not None
     project_root = _project_root(job)
@@ -77,16 +94,18 @@ def build_commands(job: JobConfig) -> list[str]:
     result_dir = run_dir / "results"
     tmp_dir = run_dir / "tmp"
     database_root = job.database.root or (job.runtime.suite_root / "masif")
+    query_root = (
+        job.query_database.root
+        if cross_database and job.query_database is not None
+        else None
+    ) or (job.runtime.suite_root / "masif")
 
     c_project = command_path(job, project_root)
     c_run = command_path(job, run_dir)
-    c_target_structure = command_path(job, job.target.structure)
-    c_target_dir = command_path(job, target_dir)
-    c_target_link = command_path(job, target_link)
-    c_target_link_value = os.path.relpath(c_target_dir, start=Path(c_target_link).parent)
     c_result_dir = command_path(job, result_dir)
     c_tmp = command_path(job, tmp_dir)
     c_database_root = command_path(job, database_root)
+    c_query_root = command_path(job, query_root)
     masif_python, bonsai_python = _python_runtimes()
 
     source_paths = [
@@ -97,11 +116,6 @@ def build_commands(job: JobConfig) -> list[str]:
         Path(c_project) / "source",
     ]
     pythonpath = ":".join(str(path) for path in source_paths)
-    link_command = (
-        f"if [[ ! -e {_q(c_target_link)} ]]; then "
-        f"ln -s {_q(c_target_link_value)} {_q(c_target_link)} 2>/dev/null || "
-        f"[[ -L {_q(c_target_link)} ]]; fi"
-    )
     commands = [
         (
             f"test -x {_q(masif_python)} || "
@@ -111,12 +125,32 @@ def build_commands(job: JobConfig) -> list[str]:
             f"test -x {_q(bonsai_python)} || "
             f"{{ echo 'Bonsai Python not found: {bonsai_python}' >&2; exit 1; }}"
         ),
-        f"mkdir -p {_q(c_target_dir)} {_q(c_result_dir)} {_q(c_tmp)} {_q(Path(c_target_link).parent)}",
-        link_command,
-        f"export MASIF_PYTHON={_q(masif_python)}",
-        f"export BONSAI_PYTHON={_q(bonsai_python)}",
-        f"export PYTHONPATH={_q(pythonpath)}:${{PYTHONPATH:-}}",
     ]
+    if cross_database:
+        commands.append(f"mkdir -p {_q(c_result_dir)} {_q(c_tmp)}")
+    else:
+        assert job.target is not None
+        c_target_structure = command_path(job, job.target.structure)
+        c_target_dir = command_path(job, target_dir)
+        c_target_link = command_path(job, target_link)
+        c_target_link_value = os.path.relpath(c_target_dir, start=Path(c_target_link).parent)
+        link_command = (
+            f"if [[ ! -e {_q(c_target_link)} ]]; then "
+            f"ln -s {_q(c_target_link_value)} {_q(c_target_link)} 2>/dev/null || "
+            f"[[ -L {_q(c_target_link)} ]]; fi"
+        )
+        commands.append(
+            f"mkdir -p {_q(c_target_dir)} {_q(c_result_dir)} {_q(c_tmp)} "
+            f"{_q(Path(c_target_link).parent)}"
+        )
+        commands.append(link_command)
+    commands.extend(
+        [
+            f"export MASIF_PYTHON={_q(masif_python)}",
+            f"export BONSAI_PYTHON={_q(bonsai_python)}",
+            f"export PYTHONPATH={_q(pythonpath)}:${{PYTHONPATH:-}}",
+        ]
+    )
     if array_scan:
         c_shard_dir = command_path(job, run_dir / "inputs" / "seed-shards")
         c_state_dir = command_path(job, run_dir / "state" / "shards")
@@ -135,57 +169,86 @@ def build_commands(job: JobConfig) -> list[str]:
         )
     else:
         commands.append(f"export TMPDIR={_q(c_tmp)}")
-    commands.append(
-        f"bash {_q(Path(c_project) / 'preprocess_pdb.sh')} "
-        f"{_q(c_target_structure)} {_q(job.target.processed_id)} -o {_q(c_target_dir)}"
-    )
 
     params = job.search.resolved()
-    search = [
-        masif_python,
-        "-u",
-        str(Path(c_project) / "source" / "masif_mimicry_search.py"),
-        "--seed_db_root",
-        c_database_root,
-        "--seed_db",
-        job.database.name,
-        "--target_db_root",
-        c_project,
-        "--target_db",
-        "target",
-        "--target_pdb",
-        job.target.processed_id,
-        "--target_chain",
-        job.target.query_chain,
-        "--downsample",
-        params["downsample"],
-        "--desc_dist_cutoff",
-        params["descriptor_distance_cutoff"],
-        "--desc_dist_score_cutoff",
-        params["mimicry_score_cutoff"],
-        "--iface_cutoff",
-        params["interface_cutoff"],
-        "--top_iface_percent",
-        params["top_interface_percent"],
-        "--num_points",
-        params["number_of_points"],
-        "--ca_clash_threshold",
-        params["ca_clash_threshold"],
-        "--heavy_atom_clash_threshold",
-        params["heavy_atom_clash_threshold"],
-        "--output_dir",
-        c_result_dir,
-        "--output_postfix",
-        job.name,
-    ]
+    if cross_database:
+        assert job.query_database is not None
+        c_query_list = command_path(job, run_dir / "inputs" / "query-proteins.txt")
+        search = [
+            masif_python,
+            "-u",
+            str(Path(c_project) / "source" / "masif_mimicry_cross_search.py"),
+            "--seed_db_root",
+            c_database_root,
+            "--seed_db",
+            job.database.name,
+            "--target_db_root",
+            c_query_root,
+            "--target_db",
+            job.query_database.name,
+            "--target_list",
+            c_query_list,
+            "--target_ppi_id",
+            job.query_database.ppi_id,
+            "--flat_output",
+        ]
+    else:
+        assert job.target is not None
+        commands.append(
+            f"bash {_q(Path(c_project) / 'preprocess_pdb.sh')} "
+            f"{_q(c_target_structure)} {_q(job.target.processed_id)} -o {_q(c_target_dir)}"
+        )
+        search = [
+            masif_python,
+            "-u",
+            str(Path(c_project) / "source" / "masif_mimicry_search.py"),
+            "--seed_db_root",
+            c_database_root,
+            "--seed_db",
+            job.database.name,
+            "--target_db_root",
+            c_project,
+            "--target_db",
+            "target",
+            "--target_pdb",
+            job.target.processed_id,
+            "--target_chain",
+            job.target.query_chain,
+        ]
+    search.extend(
+        [
+            "--downsample",
+            params["downsample"],
+            "--desc_dist_cutoff",
+            params["descriptor_distance_cutoff"],
+            "--desc_dist_score_cutoff",
+            params["mimicry_score_cutoff"],
+            "--iface_cutoff",
+            params["interface_cutoff"],
+            "--top_iface_percent",
+            params["top_interface_percent"],
+            "--num_points",
+            params["number_of_points"],
+            "--ca_clash_threshold",
+            params["ca_clash_threshold"],
+            "--heavy_atom_clash_threshold",
+            params["heavy_atom_clash_threshold"],
+            "--output_dir",
+            c_result_dir,
+            "--output_postfix",
+            job.name,
+        ]
+    )
     if array_scan:
-        search.extend(["--split_seed_list", "__MASIF_SEED_SHARD__", "--flat_output"])
+        search.extend(["--split_seed_list", "__MASIF_SEED_SHARD__"])
+        if not cross_database:
+            search.append("--flat_output")
     elif len(proteins) == 1:
         search.extend(["--seed_pdb", proteins[0]])
     else:
         seed_list = run_dir / "inputs" / "seed-proteins.txt"
         search.extend(["--split_seed_list", command_path(job, seed_list)])
-    if job.target.focus:
+    if not cross_database and job.target is not None and job.target.focus:
         search.extend(
             [
                 "--target_residue",
@@ -200,7 +263,8 @@ def build_commands(job: JobConfig) -> list[str]:
         search.append("--interface_only")
     commands.append(_replace_shell_tokens(" ".join(_q(item) for item in search)))
 
-    if job.postprocessing.enabled:
+    if not cross_database and job.postprocessing.enabled:
+        assert job.target is not None
         ligand = job.target.ligand.replace(":", "_") if job.target.ligand else None
         if ligand is None:
             commands.append(
@@ -258,6 +322,8 @@ def build_commands(job: JobConfig) -> list[str]:
 
 def prepare_run(job: JobConfig) -> RunPlan:
     proteins = database_proteins(job)
+    cross_database = job.mode is WorkflowMode.cross_database
+    query_proteins = query_database_proteins(job) if cross_database else []
     array_tasks = job.runtime.slurm.array_tasks if job.runtime.backend == "slurm" else None
     run_dir = job.run_dir
     for relative in ("inputs", "logs", "results", "tmp", "data", "state"):
@@ -282,6 +348,17 @@ def prepare_run(job: JobConfig) -> RunPlan:
             "protein_sha256": protein_digest,
             "array_tasks": array_tasks,
         }
+        if cross_database:
+            array_plan.update(
+                {
+                    "mode": job.mode.value,
+                    "query_protein_count": len(query_proteins),
+                    "query_protein_sha256": hashlib.sha256(
+                        ("\n".join(query_proteins) + "\n").encode("utf-8")
+                    ).hexdigest(),
+                    "query_ppi_id": job.query_database.ppi_id if job.query_database else None,
+                }
+            )
         array_plan_path = run_dir / "inputs" / "array-plan.json"
         complete_markers = list(state_dir.glob("*.complete"))
         if complete_markers:
@@ -310,6 +387,11 @@ def prepare_run(job: JobConfig) -> RunPlan:
             "\n".join(proteins) + "\n", encoding="utf-8"
         )
 
+    if cross_database:
+        (run_dir / "inputs" / "query-proteins.txt").write_text(
+            "\n".join(query_proteins) + "\n", encoding="utf-8"
+        )
+
     resolved_path = run_dir / "run.yaml"
     dump_job(job, resolved_path)
     commands = build_commands(job)
@@ -324,9 +406,12 @@ def prepare_run(job: JobConfig) -> RunPlan:
         "platform": platform.platform(),
         "backend": job.runtime.backend,
         "pid": os.getpid(),
+        "mode": job.mode.value,
         "database_proteins": len(proteins),
         "slurm_array_tasks": array_tasks,
     }
+    if cross_database:
+        provenance["query_database_proteins"] = len(query_proteins)
     (run_dir / "provenance.json").write_text(
         json.dumps(provenance, indent=2) + "\n", encoding="utf-8"
     )

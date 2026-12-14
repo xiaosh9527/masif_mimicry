@@ -34,7 +34,7 @@ clone MaSIF-mimicry inside it:
 ```bash
 git clone https://github.com/LPDI-EPFL/masif_seed.git
 cd masif_seed
-git clone --branch v2.0 https://github.com/xiaosh9527/masif_mimicry.git
+git clone --branch v2.2 https://github.com/xiaosh9527/masif_mimicry.git
 
 export MASIF_SEED_ROOT="$(pwd -P)"
 export MIMICRY_IMAGE="$MASIF_SEED_ROOT/masif_mimicry/masif_mimicry.sif"
@@ -75,7 +75,7 @@ Pull the published image to the checkout:
 
 ```bash
 apptainer pull "$MIMICRY_IMAGE" \
-  docker://ghcr.io/xiaosh9527/masif-mimicry:v2.0
+  docker://ghcr.io/xiaosh9527/masif-mimicry:v2.2
 ```
 
 The image contains two deliberately isolated interpreters—native Python 3.6
@@ -197,7 +197,7 @@ On a workstation without Apptainer, ensure Docker Desktop is running and use
 the same launcher command shown above. It automatically uses this image:
 
 ```text
-ghcr.io/xiaosh9527/masif-mimicry:v2.0
+ghcr.io/xiaosh9527/masif-mimicry:v2.2
 ```
 
 Override it when necessary with `MIMICRY_DOCKER_IMAGE`. The following explicit
@@ -205,17 +205,17 @@ Docker commands are optional diagnostics equivalent to what the launcher does:
 
 ```bash
 docker pull --platform linux/amd64 \
-  ghcr.io/xiaosh9527/masif-mimicry:v2.0
+  ghcr.io/xiaosh9527/masif-mimicry:v2.2
 
 docker run --rm --platform linux/amd64 \
   --volume "$MASIF_SEED_ROOT:/workspace" \
-  ghcr.io/xiaosh9527/masif-mimicry:v2.0 \
+  ghcr.io/xiaosh9527/masif-mimicry:v2.2 \
   masif-mimicry doctor \
   /workspace/masif_mimicry/examples/job.container.yaml
 
 docker run --rm --platform linux/amd64 \
   --volume "$MASIF_SEED_ROOT:/workspace" \
-  ghcr.io/xiaosh9527/masif-mimicry:v2.0 \
+  ghcr.io/xiaosh9527/masif-mimicry:v2.2 \
   masif-mimicry run \
   /workspace/masif_mimicry/examples/job.container.yaml
 ```
@@ -621,7 +621,7 @@ prefix is:
 ```bash
 docker run --rm --platform linux/amd64 \
   --volume "$MASIF_SEED_ROOT:/workspace" \
-  ghcr.io/xiaosh9527/masif-mimicry:v2.0
+  ghcr.io/xiaosh9527/masif-mimicry:v2.2
 ```
 
 Append the same command and arguments shown after `"$MIMICRY_IMAGE"` in each

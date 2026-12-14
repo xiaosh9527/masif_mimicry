@@ -64,8 +64,8 @@ needed for the launcher.
 > [database preparation guide](docs/USER_GUIDE.md#constructing-the-human-proteome-seed-database).
 > Cross-database screening requires a second prepared query database; see
 > [preparing the human PPI and pathogen databases](docs/USER_GUIDE.md#preparing-the-human-ppi-and-pathogen-databases).
-> The published `v2.0` image predates cross-database mode, so rebuild the image
-> from this checkout when using `mode: cross_database`.
+> The published `v2.2` image includes cross-database mode. If you are using an
+> older image, rebuild it from this checkout when using `mode: cross_database`.
 
 ### 2. Run a job
 

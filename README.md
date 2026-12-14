@@ -48,7 +48,7 @@ Clone the upstream repository, then clone MaSIF-mimicry inside it:
 ```bash
 git clone https://github.com/LPDI-EPFL/masif_seed.git
 cd masif_seed
-git clone --branch v2.2 https://github.com/xiaosh9527/masif_mimicry.git
+git clone https://github.com/xiaosh9527/masif_mimicry.git
 
 export MASIF_SEED_ROOT="$(pwd -P)"
 export MIMICRY_IMAGE="$MASIF_SEED_ROOT/masif_mimicry/masif_mimicry.sif"
@@ -138,10 +138,7 @@ produces the MaSIF alignments and template poses.
 If you use MaSIF-mimicry, please cite:
 
 - [*Proteome-wide identification of the druggable CRBN interactome*](https://www.nature.com/articles/s41587-026-03237-7).
-- Xiao, S. et al. [*Interface mimicry enables proteome-scale interaction discovery and modeling beyond coevolution*](https://www.biorxiv.org/content/10.64898/2026.12.09.771118v1). *bioRxiv* (2026). DOI: [10.64898/2026.12.09.771118](https://doi.org/10.64898/2026.12.09.771118).
-
-For cross-database screening (`mode: cross_database`), also cite the second
-paper.
+- [*Interface mimicry enables proteome-scale interaction discovery and modeling beyond coevolution*](https://www.biorxiv.org/content/10.64898/2026.12.09.771118v1).
 
 ## License
 

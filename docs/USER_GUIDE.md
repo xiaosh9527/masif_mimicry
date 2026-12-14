@@ -34,7 +34,7 @@ clone MaSIF-mimicry inside it:
 ```bash
 git clone https://github.com/LPDI-EPFL/masif_seed.git
 cd masif_seed
-git clone --branch v2.2 https://github.com/xiaosh9527/masif_mimicry.git
+git clone https://github.com/xiaosh9527/masif_mimicry.git
 
 export MASIF_SEED_ROOT="$(pwd -P)"
 export MIMICRY_IMAGE="$MASIF_SEED_ROOT/masif_mimicry/masif_mimicry.sif"

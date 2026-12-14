@@ -18,7 +18,9 @@
 MaSIF-mimicry identifies protein surfaces that resemble a binding interface. It
 supports target-versus-database screens and screens between two prepared
 databases. The repository contains the workflow used for the experiments in
-[*Proteome-wide identification of the druggable CRBN interactome*](https://www.nature.com/articles/s41587-026-03237-7).
+[*Proteome-wide identification of the druggable CRBN interactome*](https://www.nature.com/articles/s41587-026-03237-7)
+and for the cross-database host-pathogen analysis in
+[*Interface mimicry enables proteome-scale interaction discovery and modeling beyond coevolution*](https://www.biorxiv.org/content/10.64898/2026.12.09.771118v1).
 
 **Read the papers:** [Nature Biotechnology](https://www.nature.com/articles/s41587-026-03237-7) · [bioRxiv preprint](https://www.biorxiv.org/content/10.64898/2026.12.09.771118v1)
 
